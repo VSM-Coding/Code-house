@@ -160,6 +160,43 @@
       border: 1px solid rgba(56, 189, 248, 0.4);
     }
 
+    /* Подсказки улиц под поиском */
+    .street-hints {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      max-width: 680px;
+      margin: 8px auto 0;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+
+    .street-hints::-webkit-scrollbar {
+      display: none;
+    }
+
+    .street-hints:empty {
+      display: none;
+      margin-top: 0;
+    }
+
+    .street-hint-chip {
+      flex: 0 0 auto;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: var(--accent);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .street-hint-chip:active {
+      background: rgba(56, 189, 248, 0.28);
+    }
+
     /* Быстрые фильтры */
     .filter-bar {
       display: flex;
@@ -706,6 +743,7 @@
         <button type="button" class="search-ctrl-btn" id="clearSearchBtn" aria-label="Очистить">✕</button>
       </div>
     </div>
+    <div class="street-hints" id="searchStreetHints"></div>
     <div class="filter-bar" id="filterBar"></div>
   </header>
 
@@ -891,13 +929,53 @@
         .trim();
     }
 
+    // Отрезает номер дома и корпус, оставляя только название улицы
+    function extractStreet(fullAddress) {
+      if (!fullAddress) return '';
+      const str = String(fullAddress).trim();
+      const commaIdx = str.lastIndexOf(',');
+      if (commaIdx > 0) {
+        return str.slice(0, commaIdx).trim();
+      }
+      return str.replace(/\s+\d+[а-яА-Яa-zA-Z0-9\/\-]*$/, '').trim();
+    }
+
+    // Возвращает уникальные улицы из базы, отсортированные по количеству записей
+    function getUniqueStreets(rawQuery = '') {
+      const counts = new Map();
+      const displayNames = new Map();
+      const q = normalizeText(rawQuery).replace(/\s+/g, '');
+
+      entries.forEach(item => {
+        const street = extractStreet(item.address);
+        if (!street) return;
+
+        const key = normalizeAddressKey(street) || normalizeText(street);
+        if (!key) return;
+
+        if (q) {
+          const normStreet = normalizeText(street).replace(/\s+/g, '');
+          if (!normStreet.includes(q)) return;
+        }
+
+        counts.set(key, (counts.get(key) || 0) + 1);
+        if (!displayNames.has(key)) {
+          displayNames.set(key, street);
+        }
+      });
+
+      return Array.from(counts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([key]) => displayNames.get(key));
+    }
+
     function formatShortDate(ts) {
       if (!ts) return '';
       const now = new Date();
       const d = new Date(ts);
       if (now.toDateString() === d.toDateString()) return 'сегодня';
       const months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-      return `${d.getDate()} ${months[d.getMonth()]}`;
+      return `${d.getDate()}${months[d.getMonth()]}`;
     }
 
     function formatColoredCode(code) {
@@ -905,113 +983,13 @@
         if (ch === ' ') return ' ';
         const isDigit = /^[0-9]$/.test(ch);
         const cls = isDigit ? 'code-digit' : 'code-sym';
-        return `<span class="${cls}">${escapeHtml(ch)}</span>`;
-      }).join('');
-    }
-
-    function loadLocalState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) entries = parsed;
-        }
-      } catch (e) {
-        entries = [];
-      }
-    }
-
-    function saveToStorage() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
-    }
-
-    function init() {
-      attachManifest();
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      }
-      loadLocalState();
-      bindEvents();
-      renderFilterBar();
-      renderPresetTags();
-      renderList();
-    }
-
-    function dismissSearchKeyboard() {
-      const searchInput = document.getElementById('searchInput');
-      if (document.activeElement === searchInput) {
-        searchInput.blur();
-      }
-    }
-
-    function bindEvents() {
-      const searchInput = document.getElementById('searchInput');
-      const searchControls = document.getElementById('searchControls');
-      const listContainer = document.getElementById('listContainer');
-
-      searchInput.addEventListener('input', () => {
-        searchControls.classList.toggle('visible', searchInput.value.length > 0);
-        renderList();
-      });
-
-      searchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          dismissSearchKeyboard();
-        }
-      });
-
-      document.getElementById('hideKeyboardBtn').addEventListener('click', () => {
-        dismissSearchKeyboard();
-      });
-
-      document.getElementById('clearSearchBtn').addEventListener('click', () => {
-        searchInput.value = '';
-        searchControls.classList.remove('visible');
-        renderList();
-        searchInput.focus();
-      });
-
-      // Автоматически убираем клавиатуру при касании списка или прокрутке результатов
-      listContainer.addEventListener('touchstart', dismissSearchKeyboard, { passive: true });
-      window.addEventListener('scroll', () => {
-        if (document.activeElement === searchInput && window.scrollY > 10) {
-          dismissSearchKeyboard();
-        }
-      }, { passive: true });
-
-      document.getElementById('openAddBtn').addEventListener('click', () => openFormModal());
-      document.getElementById('openBackupBtn').addEventListener('click', openBackupModal);
-      document.getElementById('entryForm').addEventListener('submit', saveEntry);
-      document.getElementById('addressInput').addEventListener('input', renderAddressSuggestions);
-
-      document.querySelectorAll('#formModal input, #formModal textarea').forEach(el => {
-        el.addEventListener('focus', () => {
-          setTimeout(() => {
-            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 260);
-        });
-      });
-
-      document.getElementById('applyCodeBtn').addEventListener('click', handleCodeImport);
-      document.getElementById('copyCodeBtn').addEventListener('click', copyShareableCode);
-      document.getElementById('exportFileBtn').addEventListener('click', exportDataFile);
-      document.getElementById('importFileInput').addEventListener('change', importDataFile);
-      document.getElementById('clearAllBtn').addEventListener('click', handleClearAll);
-      document.getElementById('toastUndoBtn').addEventListener('click', undoDelete);
-
-      document.addEventListener('click', (e) => {
-        const closeTarget = e.target.closest('[data-close-modal]');
-        if (closeTarget) {
-          closeModal(closeTarget.dataset.closeModal);
-          return;
-        }
-
-        if (e.target.classList.contains('modal-backdrop')) {
-          if (e.target.id === 'backupModal' && document.getElementById('codeImportArea').value.trim().length > 0) {
-            return;
-          }
-          closeModal(e.target.id);
+        return `<span class="${cls}">${escapeHtml(ch)}</span>`; }).join(''); }  function loadLocalState() { try { const raw = localStorage.getItem(STORAGE_KEY); if (raw) { const parsed = JSON.parse(raw); if (Array.isArray(parsed)) entries = parsed; } } catch (e) { entries = []; } }  function saveToStorage() { localStorage.setItem(STORAGE_KEY, JSON.stringify(entries)); }  function init() { attachManifest(); if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(() => {}); } loadLocalState(); bindEvents(); renderFilterBar(); renderPresetTags(); renderList(); }  function dismissSearchKeyboard() { const searchInput = document.getElementById('searchInput'); if (document.activeElement === searchInput) { searchInput.blur(); } }  function bindEvents() { const searchInput = document.getElementById('searchInput'); const searchControls = document.getElementById('searchControls'); const listContainer = document.getElementById('listContainer');  searchInput.addEventListener('input', () => { searchControls.classList.toggle('visible', searchInput.value.length > 0); renderSearchStreetHints(); renderList(); });  searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); dismissSearchKeyboard(); } });  document.getElementById('hideKeyboardBtn').addEventListener('click', () => { dismissSearchKeyboard(); });  document.getElementById('clearSearchBtn').addEventListener('click', () => { searchInput.value = ''; searchControls.classList.remove('visible'); renderSearchStreetHints(); renderList(); searchInput.focus(); });  // Автоматически убираем клавиатуру при касании списка или прокрутке результатов listContainer.addEventListener('touchstart', dismissSearchKeyboard, { passive: true }); window.addEventListener('scroll', () => { if (document.activeElement === searchInput && window.scrollY > 10) { dismissSearchKeyboard(); } }, { passive: true });  document.getElementById('openAddBtn').addEventListener('click', () => openFormModal()); document.getElementById('openBackupBtn').addEventListener('click', openBackupModal); document.getElementById('entryForm').addEventListener('submit', saveEntry); document.getElementById('addressInput').addEventListener('input', renderAddressSuggestions);  document.querySelectorAll('#formModal input, #formModal textarea').forEach(el => { el.addEventListener('focus', () => { setTimeout(() => { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 260); }); });  document.getElementById('applyCodeBtn').addEventListener('click', handleCodeImport); document.getElementById('copyCodeBtn').addEventListener('click', copyShareableCode); document.getElementById('exportFileBtn').addEventListener('click', exportDataFile); document.getElementById('importFileInput').addEventListener('change', importDataFile); document.getElementById('clearAllBtn').addEventListener('click', handleClearAll); document.getElementById('toastUndoBtn').addEventListener('click', undoDelete);  document.addEventListener('click', (e) => { const closeTarget = e.target.closest('[data-close-modal]'); if (closeTarget) { closeModal(closeTarget.dataset.closeModal); return; }  if (e.target.classList.contains('modal-backdrop')) { if (e.target.id === 'backupModal' && document.getElementById('codeImportArea').value.trim().length > 0) { return; } closeModal(e.target.id); return; }  const searchStreetBtn = e.target.closest('[data-pick-search-street]'); if (searchStreetBtn) { const street = searchStreetBtn.dataset.pickSearchStreet; searchInput.value = `${street} `;
+          searchControls.classList.add('visible');
+          document.getElementById('searchStreetHints').innerHTML = '';
+          renderList();
+          searchInput.focus();
+          const len = searchInput.value.length;
+          searchInput.setSelectionRange(len, len);
           return;
         }
 
@@ -1027,22 +1005,11 @@
         const copyBtn = e.target.closest('[data-copy-code]');
         if (copyBtn) {
           dismissSearchKeyboard();
-          copyText(copyBtn.dataset.copyCode, `Скопировано: ${copyBtn.dataset.copyCode}`);
-          return;
-        }
-
-        const addEntBtn = e.target.closest('[data-add-address]');
-        if (addEntBtn) {
-          openFormModal(addEntBtn.dataset.addAddress);
-          return;
-        }
-
-        const sugChip = e.target.closest('[data-pick-address]');
-        if (sugChip) {
-          const addrInput = document.getElementById('addressInput');
-          addrInput.value = sugChip.dataset.pickAddress;
-          renderAddressSuggestions();
-          document.getElementById('entranceInput').focus();
+          copyText(copyBtn.dataset.copyCode, `Скопировано: ${copyBtn.dataset.copyCode}`); return; }  const addEntBtn = e.target.closest('[data-add-address]'); if (addEntBtn) { openFormModal(addEntBtn.dataset.addAddress); return; }  const sugChip = e.target.closest('[data-pick-address]'); if (sugChip) { const addrInput = document.getElementById('addressInput'); addrInput.value = `${sugChip.dataset.pickAddress}, `;
+          document.getElementById('addressSuggestions').innerHTML = '';
+          addrInput.focus();
+          const len = addrInput.value.length;
+          addrInput.setSelectionRange(len, len);
           return;
         }
 
@@ -1076,6 +1043,28 @@
       });
     }
 
+    function renderSearchStreetHints() {
+      const box = document.getElementById('searchStreetHints');
+      const val = document.getElementById('searchInput').value.trim();
+
+      if (val.length < 2) {
+        box.innerHTML = '';
+        return;
+      }
+
+      const streets = getUniqueStreets(val).slice(0, 6);
+      const normVal = normalizeText(val);
+
+      if (streets.length === 0 || (streets.length === 1 && normVal.startsWith(normalizeText(streets[0])))) {
+        box.innerHTML = '';
+        return;
+      }
+
+      box.innerHTML = streets
+        .map(street => `<button type="button" class="street-hint-chip" data-pick-search-street="${escapeAttr(street)}">${escapeHtml(street)}</button>`)
+        .join('');
+    }
+
     function renderFilterBar() {
       const bar = document.getElementById('filterBar');
       bar.innerHTML = QUICK_FILTERS.map(f => {
@@ -1094,58 +1083,20 @@
 
     function renderAddressSuggestions() {
       const container = document.getElementById('addressSuggestions');
-      const val = normalizeText(document.getElementById('addressInput').value);
-      const uniqueMap = new Map();
+      const rawVal = document.getElementById('addressInput').value;
+      const val = normalizeText(rawVal);
 
-      entries.forEach(item => {
-        const key = normalizeAddressKey(item.address);
-        if (key && !uniqueMap.has(key)) {
-          uniqueMap.set(key, item.address.trim());
-        }
-      });
+      const streets = getUniqueStreets(rawVal)
+        .filter(street => normalizeText(street) !== val)
+        .slice(0, 6);
 
-      const allAddresses = Array.from(uniqueMap.values());
-      if (allAddresses.length === 0) {
+      if (streets.length === 0) {
         container.innerHTML = '';
         return;
       }
 
-      const matches = allAddresses
-        .filter(addr => !val || normalizeText(addr).includes(val))
-        .filter(addr => normalizeText(addr) !== val)
-        .slice(0, 4);
-
-      container.innerHTML = matches
-        .map(addr => `<button type="button" class="addr-sug-chip" data-pick-address="${escapeAttr(addr)}">📍 ${escapeHtml(addr)}</button>`)
-        .join('');
-    }
-
-    function renderList() {
-      const container = document.getElementById('listContainer');
-      const rawQuery = document.getElementById('searchInput').value;
-      const normQuery = normalizeText(rawQuery);
-      const queryTokens = normQuery.split(' ').filter(Boolean);
-      const compactQuery = normQuery.replace(/\s+/g, '');
-
-      const filtered = entries.filter(item => {
-        if (activeFilter !== 'Все') {
-          if (!item.tags || !item.tags.includes(activeFilter)) return false;
-        }
-        if (queryTokens.length === 0) return true;
-
-        const haystack = normalizeText([
-          item.address,
-          item.entrance,
-          item.code,
-          item.note,
-          ...(item.tags || [])
-        ].join(' '));
-
-        const compactHaystack = haystack.replace(/\s+/g, '');
-        return queryTokens.every(token => haystack.includes(token)) || compactHaystack.includes(compactQuery);
-      });
-
-      document.getElementById('statsBadge').textContent = `${entries.length}`;
+      container.innerHTML = streets
+        .map(street => `<button type="button" class="addr-sug-chip" data-pick-address="${escapeAttr(street)}">📍 ${escapeHtml(street)}</button>`) .join(''); }  function renderList() { const container = document.getElementById('listContainer'); const rawQuery = document.getElementById('searchInput').value; const normQuery = normalizeText(rawQuery); const queryTokens = normQuery.split(' ').filter(Boolean); const compactQuery = normQuery.replace(/\s+/g, '');  const filtered = entries.filter(item => { if (activeFilter !== 'Все') { if (!item.tags \vert{}\vert{} !item.tags.includes(activeFilter)) return false; } if (queryTokens.length === 0) return true;  const haystack = normalizeText([ item.address, item.entrance, item.code, item.note, ...(item.tags \vert{}\vert{} []) ].join(' '));  const compactHaystack = haystack.replace(/\s+/g, ''); return queryTokens.every(token => haystack.includes(token)) \vert{}\vert{} compactHaystack.includes(compactQuery); });  document.getElementById('statsBadge').textContent = `${entries.length}`;
 
       if (filtered.length === 0) {
         const isFiltered = queryTokens.length > 0 || activeFilter !== 'Все';
@@ -1195,370 +1146,4 @@
             : `<span style="color:var(--muted); font-size:13px;">Без кода</span>`;
 
           const tagsHtml = (item.tags && item.tags.length > 0)
-            ? `<div class="tags-row">${item.tags.map(t => `<span class="tag-pill">${escapeHtml(t)}</span>`).join('')}</div>`
-            : '';
-
-          const noteHtml = item.note
-            ? `<div class="note-text">${escapeHtml(item.note)}</div>`
-            : '';
-
-          return `
-            <div class="entrance-item">
-              <div class="entrance-main">
-                <div class="entrance-left">
-                  <span class="entrance-badge">${entranceLabel}</span>
-                  ${codeHtml}
-                </div>
-                <div class="item-actions">
-                  ${dateStr ? `<span class="date-label">${escapeHtml(dateStr)}</span>` : ''}
-                  <button type="button" class="mini-btn" data-edit-id="${escapeAttr(item.id)}" title="Изменить">✏️</button>
-                  <button type="button" class="mini-btn del" data-delete-id="${escapeAttr(item.id)}" title="Удалить">🗑️</button>
-                </div>
-              </div>
-              ${tagsHtml}
-              ${noteHtml}
-            </div>
-          `;
-        }).join('');
-
-        html += `
-          <div class="building-card">
-            <div class="building-header">
-              <div class="building-address">📍 ${escapeHtml(group.displayAddress)}</div>
-              <button type="button" class="add-entrance-btn" data-add-address="${escapeAttr(group.displayAddress)}">+ Подъезд</button>
-            </div>
-            <div class="entrances-list">
-              ${itemsHtml}
-            </div>
-          </div>
-        `;
-      });
-
-      container.innerHTML = html;
-    }
-
-    function openFormModal(prefillAddress = '') {
-      document.getElementById('entryForm').reset();
-      document.getElementById('entryId').value = '';
-      document.getElementById('formTitle').textContent = prefillAddress
-        ? 'Добавить подъезд / код'
-        : 'Новый адрес';
-      selectedTags = new Set();
-      renderPresetTags();
-
-      if (prefillAddress) {
-        document.getElementById('addressInput').value = prefillAddress;
-      }
-      renderAddressSuggestions();
-
-      document.getElementById('formModal').classList.add('open');
-      setTimeout(() => {
-        if (prefillAddress) {
-          document.getElementById('entranceInput').focus();
-        } else {
-          document.getElementById('addressInput').focus();
-        }
-      }, 100);
-    }
-
-    function editEntry(id) {
-      const item = entries.find(e => e.id === id);
-      if (!item) return;
-
-      document.getElementById('entryId').value = item.id;
-      document.getElementById('formTitle').textContent = 'Редактировать запись';
-      document.getElementById('addressInput').value = item.address || '';
-      document.getElementById('entranceInput').value = item.entrance || '';
-      document.getElementById('codeInput').value = item.code || '';
-      document.getElementById('noteInput').value = item.note || '';
-
-      selectedTags = new Set(item.tags || []);
-      renderPresetTags();
-      renderAddressSuggestions();
-
-      document.getElementById('formModal').classList.add('open');
-    }
-
-    function saveEntry(e) {
-      e.preventDefault();
-      const id = document.getElementById('entryId').value;
-      const address = document.getElementById('addressInput').value.trim();
-      const entrance = document.getElementById('entranceInput').value.trim();
-      const code = document.getElementById('codeInput').value.trim();
-      const note = document.getElementById('noteInput').value.trim();
-      const tags = Array.from(selectedTags);
-
-      if (!address) return;
-
-      if (id) {
-        const idx = entries.findIndex(item => item.id === id);
-        if (idx !== -1) {
-          entries[idx] = {
-            ...entries[idx],
-            address,
-            entrance,
-            code,
-            tags,
-            note,
-            updatedAt: Date.now()
-          };
-        }
-        showToast('Запись обновлена');
-      } else {
-        entries.unshift({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          address,
-          entrance,
-          code,
-          tags,
-          note,
-          updatedAt: Date.now()
-        });
-        showToast('Сохранено!');
-      }
-
-      saveToStorage();
-      renderList();
-      closeModal('formModal');
-    }
-
-    function deleteEntry(id) {
-      lastDeletedSnapshot = [...entries];
-      entries = entries.filter(item => item.id !== id);
-      saveToStorage();
-      renderList();
-      showToast('Запись удалена', true);
-    }
-
-    function undoDelete() {
-      if (!lastDeletedSnapshot) return;
-      entries = lastDeletedSnapshot;
-      lastDeletedSnapshot = null;
-      saveToStorage();
-      renderList();
-      showToast('Запись восстановлена');
-    }
-
-    function copyText(text, successMsg) {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text)
-          .then(() => showToast(successMsg))
-          .catch(() => fallbackCopy(text, successMsg));
-      } else {
-        fallbackCopy(text, successMsg);
-      }
-    }
-
-    function fallbackCopy(text, successMsg) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.left = '-9999px';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-      showToast(successMsg);
-    }
-
-    function showToast(msg, allowUndo = false) {
-      const toast = document.getElementById('toast');
-      const undoBtn = document.getElementById('toastUndoBtn');
-      document.getElementById('toastText').textContent = msg;
-      undoBtn.style.display = allowUndo ? 'inline-block' : 'none';
-
-      toast.classList.add('show');
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => {
-        toast.classList.remove('show');
-        if (!allowUndo) lastDeletedSnapshot = null;
-      }, allowUndo ? 5000 : 2200);
-    }
-
-    function openBackupModal() {
-      clearConfirmPending = false;
-      document.getElementById('clearAllBtn').textContent = '🗑️ Очистить всю базу на телефоне';
-      document.getElementById('backupInfoText').textContent =
-        `В памяти телефона сейчас: ${entries.length} зап.`;
-      document.getElementById('backupModal').classList.add('open');
-    }
-
-    function closeModal(id) {
-      document.getElementById(id).classList.remove('open');
-    }
-
-    function parseCodePayload(rawInput) {
-      const trimmed = String(rawInput || '').trim();
-      if (!trimmed) throw new Error('Пустое поле');
-
-      let jsonText = trimmed;
-      if (trimmed.toUpperCase().startsWith(CODE_PREFIX)) {
-        const b64 = trimmed.slice(CODE_PREFIX.length).replace(/\s+/g, '');
-        jsonText = decodeBase64Utf8(b64);
-      } else {
-        jsonText = trimmed
-          .replace(/[“”„]/g, '"')
-          .replace(/[‘’]/g, "'");
-      }
-
-      const parsed = JSON.parse(jsonText);
-      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : null);
-      if (!list) throw new Error('Неверный формат данных');
-
-      return list
-        .filter(item => item && (item.address || item.a))
-        .map((item, idx) => ({
-          id: String(item.id || `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`),
-          address: String(item.address || item.a || '').trim(),
-          entrance: String(item.entrance || item.e || '').trim(),
-          code: String(item.code || item.c || '').trim(),
-          tags: Array.isArray(item.tags || item.t) ? (item.tags || item.t) : [],
-          note: String(item.note || item.n || '').trim(),
-          updatedAt: Number(item.updatedAt) || Date.now()
-        }));
-    }
-
-    function mergeEntries(incomingList) {
-      const byId = new Map(entries.map(item => [item.id, item]));
-      const keyToId = new Map();
-
-      entries.forEach(item => {
-        const sig = `${normalizeAddressKey(item.address)}|${normalizeText(item.entrance)}`;
-        keyToId.set(sig, item.id);
-      });
-
-      let added = 0;
-      let updated = 0;
-
-      incomingList.forEach(item => {
-        const sig = `${normalizeAddressKey(item.address)}|${normalizeText(item.entrance)}`;
-        const existingId = byId.has(item.id) ? item.id : keyToId.get(sig);
-
-        if (existingId && byId.has(existingId)) {
-          const prev = byId.get(existingId);
-          byId.set(existingId, {
-            ...prev,
-            ...item,
-            id: existingId,
-            updatedAt: Date.now()
-          });
-          updated++;
-        } else {
-          byId.set(item.id, item);
-          keyToId.set(sig, item.id);
-          added++;
-        }
-      });
-
-      entries = Array.from(byId.values());
-      saveToStorage();
-      renderList();
-      return { added, updated };
-    }
-
-    function handleCodeImport() {
-      const area = document.getElementById('codeImportArea');
-      const raw = area.value.trim();
-      if (!raw) {
-        showToast('Сначала вставь код в поле');
-        area.focus();
-        return;
-      }
-
-      try {
-        const imported = parseCodePayload(raw);
-        if (imported.length === 0) {
-          showToast('В коде не найдено адресов');
-          return;
-        }
-        const { added, updated } = mergeEntries(imported);
-        area.value = '';
-        closeModal('backupModal');
-        showToast(`Готово: +${added} нов., ${updated} обн.`);
-      } catch (err) {
-        alert('Не удалось прочитать код. Проверь, что он скопирован полностью без обрезанных краёв.');
-      }
-    }
-
-    function copyShareableCode() {
-      if (entries.length === 0) {
-        showToast('База пока пуста — нечего копировать');
-        return;
-      }
-      const compactPayload = CODE_PREFIX + encodeBase64Utf8(JSON.stringify(entries));
-      copyText(compactPayload, `Код базы (${entries.length} зап.) скопирован!`);
-    }
-
-    function exportDataFile() {
-      if (entries.length === 0) {
-        showToast('База пока пуста');
-        return;
-      }
-      const blob = new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      const dateStr = new Date().toISOString().slice(0, 10);
-      a.href = url;
-      a.download = `domofony_backup_${dateStr}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      showToast('Файл бэкапа скачан');
-    }
-
-    function importDataFile(e) {
-      const file = e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = function(evt) {
-        try {
-          const imported = parseCodePayload(evt.target.result);
-          const { added, updated } = mergeEntries(imported);
-          closeModal('backupModal');
-          showToast(`Файл загружен: +${added} нов., ${updated} обн.`);
-        } catch (err) {
-          alert('Ошибка: неверный формат файла резервной копии.');
-        }
-      };
-      reader.readAsText(file);
-      e.target.value = '';
-    }
-
-    function handleClearAll() {
-      if (entries.length === 0) {
-        showToast('База уже пуста');
-        return;
-      }
-      const btn = document.getElementById('clearAllBtn');
-      if (!clearConfirmPending) {
-        clearConfirmPending = true;
-        btn.textContent = '⚠️ Нажми ещё раз для полного удаления';
-        return;
-      }
-      entries = [];
-      saveToStorage();
-      renderList();
-      closeModal('backupModal');
-      showToast('База на телефоне очищена');
-    }
-
-    function escapeHtml(str) {
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-    }
-
-    function escapeAttr(str) {
-      return escapeHtml(str);
-    }
-
-    init();
-  </script>
-</body>
-</html>
+            ? `<div class="tags-row">${item.tags.map(t
