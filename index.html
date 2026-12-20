@@ -160,6 +160,46 @@
       border: 1px solid rgba(56, 189, 248, 0.4);
     }
 
+    /* Подсказки улиц под поиском */
+    .street-hints {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      max-width: 680px;
+      margin: 8px auto 0;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+    }
+
+    .street-hints::-webkit-scrollbar {
+      display: none;
+    }
+
+    .street-hints:empty {
+      display: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .street-hint-chip {
+      flex: 0 0 auto;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      color: var(--accent);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .street-hint-chip:active {
+      background: rgba(56, 189, 248, 0.28);
+      transform: scale(0.96);
+    }
+
     /* Быстрые фильтры */
     .filter-bar {
       display: flex;
@@ -706,6 +746,7 @@
         <button type="button" class="search-ctrl-btn" id="clearSearchBtn" aria-label="Очистить">✕</button>
       </div>
     </div>
+    <div class="street-hints" id="searchStreetHints"></div>
     <div class="filter-bar" id="filterBar"></div>
   </header>
 
@@ -891,6 +932,45 @@
         .trim();
     }
 
+    // Отрезает номер дома и корпус, оставляя только название улицы
+    function extractStreet(fullAddress) {
+      if (!fullAddress) return '';
+      const str = String(fullAddress).trim();
+      const commaIdx = str.lastIndexOf(',');
+      if (commaIdx > 0) {
+        return str.slice(0, commaIdx).trim();
+      }
+      return str.replace(/\s+\d+[а-яА-Яa-zA-Z0-9\/\-]*$/, '').trim();
+    }
+
+    // Собирает уникальные улицы из базы, отсортированные по частоте
+    function getUniqueStreets(query = '') {
+      const counts = new Map();
+      const q = normalizeText(query).replace(/\s+/g, '');
+
+      entries.forEach(item => {
+        const street = extractStreet(item.address);
+        if (!street) return;
+
+        const normStreetKey = normalizeAddressKey(street);
+        if (!normStreetKey) return;
+
+        if (q) {
+          const compactStreet = normalizeText(street).replace(/\s+/g, '');
+          if (!compactStreet.includes(q)) return;
+        }
+
+        if (!counts.has(normStreetKey)) {
+          counts.set(normStreetKey, { label: street, count: 0 });
+        }
+        counts.get(normStreetKey).count += 1;
+      });
+
+      return Array.from(counts.values())
+        .sort((a, b) => b.count - a.count)
+        .map(x => x.label);
+    }
+
     function formatShortDate(ts) {
       if (!ts) return '';
       const now = new Date();
@@ -951,6 +1031,7 @@
 
       searchInput.addEventListener('input', () => {
         searchControls.classList.toggle('visible', searchInput.value.length > 0);
+        renderSearchStreetHints();
         renderList();
       });
 
@@ -968,6 +1049,7 @@
       document.getElementById('clearSearchBtn').addEventListener('click', () => {
         searchInput.value = '';
         searchControls.classList.remove('visible');
+        renderSearchStreetHints();
         renderList();
         searchInput.focus();
       });
@@ -1015,6 +1097,19 @@
           return;
         }
 
+        const searchStreetChip = e.target.closest('[data-pick-search-street]');
+        if (searchStreetChip) {
+          const street = searchStreetChip.dataset.pickSearchStreet;
+          searchInput.value = street + ' ';
+          searchControls.classList.add('visible');
+          document.getElementById('searchStreetHints').innerHTML = '';
+          renderList();
+          searchInput.focus();
+          const len = searchInput.value.length;
+          searchInput.setSelectionRange(len, len);
+          return;
+        }
+
         const filterChip = e.target.closest('[data-filter]');
         if (filterChip) {
           dismissSearchKeyboard();
@@ -1037,12 +1132,14 @@
           return;
         }
 
-        const sugChip = e.target.closest('[data-pick-address]');
+        const sugChip = e.target.closest('[data-pick-street]');
         if (sugChip) {
           const addrInput = document.getElementById('addressInput');
-          addrInput.value = sugChip.dataset.pickAddress;
-          renderAddressSuggestions();
-          document.getElementById('entranceInput').focus();
+          addrInput.value = sugChip.dataset.pickStreet + ', ';
+          document.getElementById('addressSuggestions').innerHTML = '';
+          addrInput.focus();
+          const len = addrInput.value.length;
+          addrInput.setSelectionRange(len, len);
           return;
         }
 
@@ -1076,6 +1173,29 @@
       });
     }
 
+    function renderSearchStreetHints() {
+      const box = document.getElementById('searchStreetHints');
+      const val = document.getElementById('searchInput').value.trim();
+
+      if (val.length < 2) {
+        box.innerHTML = '';
+        return;
+      }
+
+      const normVal = normalizeText(val);
+      const matches = getUniqueStreets(val).slice(0, 6);
+
+      // Скрываем подсказку, если улица уже полностью введена
+      if (matches.length === 1 && normVal.startsWith(normalizeText(matches[0]))) {
+        box.innerHTML = '';
+        return;
+      }
+
+      box.innerHTML = matches
+        .map(street => `<button type="button" class="street-hint-chip" data-pick-search-street="${escapeAttr(street)}">${escapeHtml(street)}</button>`)
+        .join('');
+    }
+
     function renderFilterBar() {
       const bar = document.getElementById('filterBar');
       bar.innerHTML = QUICK_FILTERS.map(f => {
@@ -1094,29 +1214,20 @@
 
     function renderAddressSuggestions() {
       const container = document.getElementById('addressSuggestions');
-      const val = normalizeText(document.getElementById('addressInput').value);
-      const uniqueMap = new Map();
+      const rawVal = document.getElementById('addressInput').value;
+      const normVal = normalizeText(rawVal);
 
-      entries.forEach(item => {
-        const key = normalizeAddressKey(item.address);
-        if (key && !uniqueMap.has(key)) {
-          uniqueMap.set(key, item.address.trim());
-        }
-      });
+      const streets = getUniqueStreets(rawVal)
+        .filter(street => normalizeText(street) !== normVal)
+        .slice(0, 6);
 
-      const allAddresses = Array.from(uniqueMap.values());
-      if (allAddresses.length === 0) {
+      if (streets.length === 0) {
         container.innerHTML = '';
         return;
       }
 
-      const matches = allAddresses
-        .filter(addr => !val || normalizeText(addr).includes(val))
-        .filter(addr => normalizeText(addr) !== val)
-        .slice(0, 4);
-
-      container.innerHTML = matches
-        .map(addr => `<button type="button" class="addr-sug-chip" data-pick-address="${escapeAttr(addr)}">📍 ${escapeHtml(addr)}</button>`)
+      container.innerHTML = streets
+        .map(street => `<button type="button" class="addr-sug-chip" data-pick-street="${escapeAttr(street)}">📍 ${escapeHtml(street)}</button>`)
         .join('');
     }
 
