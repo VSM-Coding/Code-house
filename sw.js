@@ -1,4 +1,4 @@
-const CACHE_NAME = 'courier-domofony-v4';
+const CACHE_NAME = 'courier-domofony-v5';
 const ASSETS = ['./', './index.html'];
 
 self.addEventListener('install', (e) => {
