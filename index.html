@@ -496,7 +496,7 @@
       </div>
       <div class="section-box">
         <div class="section-heading">1. Загрузить адреса по коду</div>
-        <p class="backup-info">Вставь код, полученный в чате или мессенджере (формат <code>KEYDB:...</code> или <code>[...]</code>). Новые адреса добавятся к твоим.</p>
+        <p class="backup-info">Вставь код, полученный в чате или мессенджере (формат <code>KEYDB:...</code> или <code>[...]</code>). Твои существующие коды защищены от перезаписи: если код друга отличается, он добавится в заметку как альтернативный.</p>
         <div class="form-group" style="margin-bottom: 9px;">
           <textarea id="codeImportArea" class="code-textarea" rows="4" placeholder="Вставь сюда код базы..."></textarea>
         </div>
@@ -575,7 +575,6 @@
       return new TextDecoder().decode(bytes);
     }
 
-    // Авто-замена слов "решетка" / "решотка" на символ #
     function normalizeIntercomCode(code) {
       if (!code) return '';
       return String(code)
@@ -891,7 +890,6 @@
           const addrB = normalizeText(b.address);
           const aInAddr = queryTokens.every(t => addrA.includes(t));
           const bInAddr = queryTokens.every(t => addrB.includes(t));
-          // Сначала те, у кого запрос совпал именно с адресом
           if (aInAddr && !bInAddr) return -1;
           if (!aInAddr && bInAddr) return 1;
         }
@@ -1083,18 +1081,57 @@
       }));
     }
 
+    // Безопасное слияние: не перезаписывает твои существующие коды
     function mergeEntries(incomingList) {
       const byId = new Map(entries.map(item => [item.id, item]));
       const keyToId = new Map();
-      entries.forEach(item => { keyToId.set(`${normalizeAddressKey(item.address)}|${normalizeText(item.entrance)}`, item.id); });
 
-      let added = 0, updated = 0;
+      entries.forEach(item => {
+        const sig = `${normalizeAddressKey(item.address)}|${normalizeText(item.entrance)}`;
+        keyToId.set(sig, item.id);
+      });
+
+      let added = 0;
+      let updated = 0;
+      let skipped = 0;
+
       incomingList.forEach(item => {
         const sig = `${normalizeAddressKey(item.address)}|${normalizeText(item.entrance)}`;
         const existingId = byId.has(item.id) ? item.id : keyToId.get(sig);
+
         if (existingId && byId.has(existingId)) {
-          byId.set(existingId, { ...byId.get(existingId), ...item, id: existingId, updatedAt: Date.now() });
-          updated++;
+          const prev = byId.get(existingId);
+          const prevCode = normalizeIntercomCode(prev.code || '');
+          const newCode = normalizeIntercomCode(item.code || '');
+
+          if (!prevCode && newCode) {
+            // У тебя не было кода, у друга есть — подставляем
+            byId.set(existingId, {
+              ...prev,
+              code: newCode,
+              note: prev.note || item.note || '',
+              tags: Array.from(new Set([...(prev.tags || []), ...(item.tags || [])])),
+              updatedAt: Date.now()
+            });
+            updated++;
+          } else if (prevCode && newCode && prevCode !== newCode) {
+            // Коды отличаются: твой НЕ трогаем, вариант друга дописываем в заметку
+            const altLabel = `Альт. код: ${newCode}`;
+            const prevNote = prev.note || '';
+            if (!prevNote.includes(newCode)) {
+              byId.set(existingId, {
+                ...prev,
+                note: prevNote ? `${prevNote}\n${altLabel}` : altLabel,
+                tags: Array.from(new Set([...(prev.tags || []), ...(item.tags || [])])),
+                updatedAt: Date.now()
+              });
+              updated++;
+            } else {
+              skipped++;
+            }
+          } else {
+            skipped++;
+          }
         } else {
           byId.set(item.id, item);
           keyToId.set(sig, item.id);
@@ -1105,7 +1142,7 @@
       entries = Array.from(byId.values());
       saveToStorage();
       renderList();
-      return { added, updated };
+      return { added, updated, skipped };
     }
 
     function handleCodeImport() {
@@ -1115,10 +1152,10 @@
       try {
         const imported = parseCodePayload(raw);
         if (imported.length === 0) { showToast('В коде не найдено адресов'); return; }
-        const { added, updated } = mergeEntries(imported);
+        const { added, updated, skipped } = mergeEntries(imported);
         area.value = '';
         closeModal('backupModal');
-        showToast(`Готово: +${added} нов., ${updated} обн.`);
+        showToast(`Готово: +${added} нов., ${updated} зам., ${skipped} без изм.`);
       } catch (err) {
         alert('Не удалось прочитать код. Проверь, что он скопирован полностью без обрезанных краёв.');
       }
@@ -1150,9 +1187,9 @@
       reader.onload = function(evt) {
         try {
           const imported = parseCodePayload(evt.target.result);
-          const { added, updated } = mergeEntries(imported);
+          const { added, updated, skipped } = mergeEntries(imported);
           closeModal('backupModal');
-          showToast(`Файл загружен: +${added} нов., ${updated} обн.`);
+          showToast(`Файл: +${added} нов., ${updated} зам., ${skipped} без изм.`);
         } catch (err) {
           alert('Ошибка: неверный формат файла резервной копии.');
         }
