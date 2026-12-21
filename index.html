@@ -145,31 +145,6 @@
     }
     .street-hint-chip:active { background: rgba(56, 189, 248, 0.28); transform: scale(0.96); }
 
-    .filter-bar {
-      display: flex;
-      gap: 7px;
-      overflow-x: auto;
-      max-width: 680px;
-      margin: 9px auto 0;
-      padding-bottom: 2px;
-      scrollbar-width: none;
-    }
-    .filter-bar::-webkit-scrollbar { display: none; }
-
-    .filter-chip {
-      background: var(--card);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      white-space: nowrap;
-      cursor: pointer;
-      user-select: none;
-    }
-    .filter-chip.active { background: rgba(56, 189, 248, 0.18); border-color: var(--accent); color: var(--text); }
-
     main {
       max-width: 680px;
       margin: 0 auto;
@@ -240,8 +215,6 @@
     .mini-btn:active { transform: scale(0.95); }
     .mini-btn.del { color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
 
-    .tags-row { display: flex; flex-wrap: wrap; gap: 6px; }
-    .tag-pill { font-size: 12px; background: rgba(148, 163, 184, 0.14); color: #e2e8f0; padding: 3px 8px; border-radius: 6px; }
     .note-text { font-size: 14px; color: #cbd5e1; background: rgba(15, 23, 42, 0.6); padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; }
     .empty-state { text-align: center; padding: 52px 20px; color: var(--muted); }
 
@@ -350,19 +323,6 @@
     }
     .sym-btn:active { background: var(--border); }
 
-    .preset-tags { display: flex; flex-wrap: wrap; gap: 8px; }
-    .preset-chip {
-      background: var(--card-inner);
-      border: 1px solid var(--border);
-      color: var(--muted);
-      padding: 7px 11px;
-      border-radius: 10px;
-      font-size: 13px;
-      cursor: pointer;
-      user-select: none;
-    }
-    .preset-chip.active { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: var(--text); font-weight: 600; }
-
     .save-btn {
       width: 100%;
       background: var(--accent);
@@ -440,7 +400,6 @@
       </div>
     </div>
     <div class="street-hints" id="searchStreetHints"></div>
-    <div class="filter-bar" id="filterBar"></div>
   </header>
 
   <main id="listContainer"></main>
@@ -474,10 +433,6 @@
             <button type="button" class="sym-btn" data-sym="В">В</button>
             <button type="button" class="sym-btn" data-sym="B">B</button>
           </div>
-        </div>
-        <div class="form-group">
-          <label>Быстрые метки</label>
-          <div class="preset-tags" id="presetTagsContainer"></div>
         </div>
         <div class="form-group">
           <label for="noteInput">Заметка (как пройти, охрана, нюансы)</label>
@@ -527,16 +482,7 @@
     const STORAGE_KEY = 'courier_intercom_db_v1';
     const CODE_PREFIX = 'KEYDB:';
 
-    const PRESET_TAGS = [
-      '🔑 Вездеход', '🚧 Шлагбаум', '🚪 Калитка',
-      '👮 Охрана / Консьерж', '📦 Оставлять у двери',
-      '🐕 Собака', '⚠️ Не работает'
-    ];
-    const QUICK_FILTERS = ['Все', '🔑 Вездеход', '🚧 Шлагбаум', '🚪 Калитка', '⚠️ Не работает'];
-
     let entries = [];
-    let selectedTags = new Set();
-    let activeFilter = 'Все';
     let lastDeletedSnapshot = null;
     let clearConfirmPending = false;
 
@@ -680,8 +626,6 @@
       }
       loadLocalState();
       bindEvents();
-      renderFilterBar();
-      renderPresetTags();
       renderList();
     }
 
@@ -759,15 +703,6 @@
           return;
         }
 
-        const filterChip = e.target.closest('[data-filter]');
-        if (filterChip) {
-          dismissSearchKeyboard();
-          activeFilter = filterChip.dataset.filter;
-          renderFilterBar();
-          renderList();
-          return;
-        }
-
         const copyBtn = e.target.closest('[data-copy-code]');
         if (copyBtn) {
           dismissSearchKeyboard();
@@ -800,15 +735,6 @@
           const codeInput = document.getElementById('codeInput');
           codeInput.value += symBtn.dataset.sym;
           codeInput.focus();
-          return;
-        }
-
-        const tagChip = e.target.closest('[data-tag]');
-        if (tagChip) {
-          const tag = tagChip.dataset.tag;
-          if (selectedTags.has(tag)) selectedTags.delete(tag);
-          else selectedTags.add(tag);
-          renderPresetTags();
         }
       });
     }
@@ -828,18 +754,6 @@
       box.innerHTML = matches
         .map(street => `<button type="button" class="street-hint-chip" data-pick-search-street="${escapeAttr(street)}">${escapeHtml(street)}</button>`)
         .join('');
-    }
-
-    function renderFilterBar() {
-      document.getElementById('filterBar').innerHTML = QUICK_FILTERS.map(f =>
-        `<button type="button" class="filter-chip ${activeFilter === f ? 'active' : ''}" data-filter="${escapeAttr(f)}">${escapeHtml(f)}</button>`
-      ).join('');
-    }
-
-    function renderPresetTags() {
-      document.getElementById('presetTagsContainer').innerHTML = PRESET_TAGS.map(tag =>
-        `<div class="preset-chip ${selectedTags.has(tag) ? 'active' : ''}" data-tag="${escapeAttr(tag)}">${escapeHtml(tag)}</div>`
-      ).join('');
     }
 
     function renderAddressSuggestions() {
@@ -864,21 +778,20 @@
       const compactQuery = normQuery.replace(/\s+/g, '');
 
       const filtered = entries.filter(item => {
-        if (activeFilter !== 'Все' && (!item.tags || !item.tags.includes(activeFilter))) return false;
         if (queryTokens.length === 0) return true;
-        const haystack = normalizeText([item.address, item.entrance, item.code, item.note, ...(item.tags || [])].join(' '));
+        const haystack = normalizeText([item.address, item.entrance, item.code, item.note].join(' '));
         return queryTokens.every(token => haystack.includes(token)) || haystack.replace(/\s+/g, '').includes(compactQuery);
       });
 
       document.getElementById('statsBadge').textContent = `${entries.length}`;
 
       if (filtered.length === 0) {
-        const isFiltered = queryTokens.length > 0 || activeFilter !== 'Все';
+        const isFiltered = queryTokens.length > 0;
         container.innerHTML = `
           <div class="empty-state">
             <div style="font-size:42px; margin-bottom:10px;">${isFiltered ? '📭' : '🔐'}</div>
             <div style="font-size:16px; font-weight:700; color:var(--text); margin-bottom:6px;">${isFiltered ? 'Ничего не найдено' : 'База пуста'}</div>
-            <div>${isFiltered ? 'Попробуй другой запрос, сбрось фильтр или добавь новый адрес кнопкой ниже.' : 'Добавь первый адрес вручную или вставь готовый код в разделе «📥 Код / База».'}</div>
+            <div>${isFiltered ? 'Попробуй другой запрос или добавь новый адрес кнопкой ниже.' : 'Добавь первый адрес вручную или вставь готовый код в разделе «📥 Код / База».'}</div>
           </div>`;
         return;
       }
@@ -911,7 +824,6 @@
           const codeHtml = item.code
             ? `<div class="code-box" data-copy-code="${escapeAttr(item.code)}" title="Нажми, чтобы скопировать"><span class="code-tokens">${formatColoredCode(item.code)}</span><span class="copy-hint">📋</span></div>`
             : `<span style="color:var(--muted); font-size:13px;">Без кода</span>`;
-          const tagsHtml = (item.tags && item.tags.length > 0) ? `<div class="tags-row">${item.tags.map(t => `<span class="tag-pill">${escapeHtml(t)}</span>`).join('')}</div>` : '';
           const noteHtml = item.note ? `<div class="note-text">${escapeHtml(item.note)}</div>` : '';
 
           return `
@@ -927,7 +839,6 @@
                   <button type="button" class="mini-btn del" data-delete-id="${escapeAttr(item.id)}" title="Удалить">🗑️</button>
                 </div>
               </div>
-              ${tagsHtml}
               ${noteHtml}
             </div>`;
         }).join('');
@@ -949,8 +860,6 @@
       document.getElementById('entryForm').reset();
       document.getElementById('entryId').value = '';
       document.getElementById('formTitle').textContent = prefillAddress ? 'Добавить подъезд / код' : 'Новый адрес';
-      selectedTags = new Set();
-      renderPresetTags();
       if (prefillAddress) document.getElementById('addressInput').value = prefillAddress;
       renderAddressSuggestions();
       document.getElementById('formModal').classList.add('open');
@@ -968,8 +877,6 @@
       document.getElementById('entranceInput').value = item.entrance || '';
       document.getElementById('codeInput').value = item.code || '';
       document.getElementById('noteInput').value = item.note || '';
-      selectedTags = new Set(item.tags || []);
-      renderPresetTags();
       renderAddressSuggestions();
       document.getElementById('formModal').classList.add('open');
     }
@@ -981,15 +888,14 @@
       const entrance = document.getElementById('entranceInput').value.trim();
       const code = normalizeIntercomCode(document.getElementById('codeInput').value);
       const note = document.getElementById('noteInput').value.trim();
-      const tags = Array.from(selectedTags);
       if (!address) return;
 
       if (id) {
         const idx = entries.findIndex(item => item.id === id);
-        if (idx !== -1) entries[idx] = { ...entries[idx], address, entrance, code, tags, note, updatedAt: Date.now() };
+        if (idx !== -1) entries[idx] = { ...entries[idx], address, entrance, code, note, updatedAt: Date.now() };
         showToast('Запись обновлена');
       } else {
-        entries.unshift({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, address, entrance, code, tags, note, updatedAt: Date.now() });
+        entries.unshift({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, address, entrance, code, note, updatedAt: Date.now() });
         showToast('Сохранено!');
       }
       saveToStorage();
@@ -1075,13 +981,11 @@
         address: String(item.address || item.a || '').trim(),
         entrance: String(item.entrance || item.e || '').trim(),
         code: normalizeIntercomCode(item.code || item.c || ''),
-        tags: Array.isArray(item.tags || item.t) ? (item.tags || item.t) : [],
         note: String(item.note || item.n || '').trim(),
         updatedAt: Number(item.updatedAt) || Date.now()
       }));
     }
 
-    // Безопасное слияние: не перезаписывает твои существующие коды
     function mergeEntries(incomingList) {
       const byId = new Map(entries.map(item => [item.id, item]));
       const keyToId = new Map();
@@ -1105,24 +1009,20 @@
           const newCode = normalizeIntercomCode(item.code || '');
 
           if (!prevCode && newCode) {
-            // У тебя не было кода, у друга есть — подставляем
             byId.set(existingId, {
               ...prev,
               code: newCode,
               note: prev.note || item.note || '',
-              tags: Array.from(new Set([...(prev.tags || []), ...(item.tags || [])])),
               updatedAt: Date.now()
             });
             updated++;
           } else if (prevCode && newCode && prevCode !== newCode) {
-            // Коды отличаются: твой НЕ трогаем, вариант друга дописываем в заметку
             const altLabel = `Альт. код: ${newCode}`;
             const prevNote = prev.note || '';
             if (!prevNote.includes(newCode)) {
               byId.set(existingId, {
                 ...prev,
                 note: prevNote ? `${prevNote}\n${altLabel}` : altLabel,
-                tags: Array.from(new Set([...(prev.tags || []), ...(item.tags || [])])),
                 updatedAt: Date.now()
               });
               updated++;
