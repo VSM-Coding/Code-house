@@ -23,6 +23,7 @@
       --code-sym: #fbbf24;
       --danger: #ef4444;
       --success: #22c55e;
+      --kb-offset: 0px;
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -246,6 +247,7 @@
       display: none;
       align-items: flex-end;
       justify-content: center;
+      padding-bottom: var(--kb-offset);
       z-index: 50;
     }
     .modal-backdrop.open { display: flex; }
@@ -257,14 +259,15 @@
       border-radius: 22px 22px 0 0;
       border-top: 1px solid var(--border);
       padding: 0 16px 26px;
-      max-height: 90dvh;
+      max-height: calc(92dvh - var(--kb-offset));
       overflow-y: auto;
       overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
     }
 
     @media (min-width: 640px) {
       .modal-backdrop { align-items: center; padding: 16px; }
-      .modal { border-radius: 20px; border: 1px solid var(--border); }
+      .modal { border-radius: 20px; border: 1px solid var(--border); max-height: 90dvh; }
     }
 
     .modal-header {
@@ -275,11 +278,12 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 16px 0 12px;
+      padding: 14px 0 12px;
       margin-bottom: 6px;
       border-bottom: 1px solid rgba(51, 65, 85, 0.45);
     }
     .modal-title { font-size: 18px; font-weight: 700; }
+    .modal-header-actions { display: flex; align-items: center; gap: 6px; }
     .form-group { margin-bottom: 13px; }
     label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
 
@@ -410,7 +414,10 @@
     <div class="modal">
       <div class="modal-header">
         <div class="modal-title" id="formTitle">Новая запись</div>
-        <button type="button" class="icon-btn" data-close-modal="formModal">✕</button>
+        <div class="modal-header-actions">
+          <button type="button" class="icon-btn accent-outline" id="hideModalKeyboardBtn" aria-label="Свернуть клавиатуру">⌨️⬇️</button>
+          <button type="button" class="icon-btn" data-close-modal="formModal">✕</button>
+        </div>
       </div>
       <form id="entryForm">
         <input type="hidden" id="entryId" />
@@ -447,7 +454,10 @@
     <div class="modal">
       <div class="modal-header">
         <div class="modal-title">Код базы и бэкап</div>
-        <button type="button" class="icon-btn" data-close-modal="backupModal">✕</button>
+        <div class="modal-header-actions">
+          <button type="button" class="icon-btn accent-outline" id="hideBackupKeyboardBtn" aria-label="Свернуть клавиатуру">⌨️⬇️</button>
+          <button type="button" class="icon-btn" data-close-modal="backupModal">✕</button>
+        </div>
       </div>
       <div class="section-box">
         <div class="section-heading">1. Загрузить адреса по коду</div>
@@ -619,6 +629,23 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
     }
 
+    function syncKeyboardOffset() {
+      const vv = window.visualViewport;
+      if (!vv) {
+        document.documentElement.style.setProperty('--kb-offset', '0px');
+        return;
+      }
+      const hiddenBottom = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+      document.documentElement.style.setProperty('--kb-offset', `${hiddenBottom}px`);
+    }
+
+    function dismissActiveInputKeyboard() {
+      const active = document.activeElement;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+        active.blur();
+      }
+    }
+
     function init() {
       attachManifest();
       if ('serviceWorker' in navigator) {
@@ -626,18 +653,20 @@
       }
       loadLocalState();
       bindEvents();
+      syncKeyboardOffset();
       renderList();
-    }
-
-    function dismissSearchKeyboard() {
-      const searchInput = document.getElementById('searchInput');
-      if (document.activeElement === searchInput) searchInput.blur();
     }
 
     function bindEvents() {
       const searchInput = document.getElementById('searchInput');
       const searchControls = document.getElementById('searchControls');
       const listContainer = document.getElementById('listContainer');
+
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncKeyboardOffset);
+        window.visualViewport.addEventListener('scroll', syncKeyboardOffset);
+      }
+      window.addEventListener('resize', syncKeyboardOffset);
 
       searchInput.addEventListener('input', () => {
         searchControls.classList.toggle('visible', searchInput.value.length > 0);
@@ -646,10 +675,13 @@
       });
 
       searchInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); dismissSearchKeyboard(); }
+        if (e.key === 'Enter') { e.preventDefault(); dismissActiveInputKeyboard(); }
       });
 
-      document.getElementById('hideKeyboardBtn').addEventListener('click', dismissSearchKeyboard);
+      document.getElementById('hideKeyboardBtn').addEventListener('click', dismissActiveInputKeyboard);
+      document.getElementById('hideModalKeyboardBtn').addEventListener('click', dismissActiveInputKeyboard);
+      document.getElementById('hideBackupKeyboardBtn').addEventListener('click', dismissActiveInputKeyboard);
+
       document.getElementById('clearSearchBtn').addEventListener('click', () => {
         searchInput.value = '';
         searchControls.classList.remove('visible');
@@ -658,9 +690,9 @@
         searchInput.focus();
       });
 
-      listContainer.addEventListener('touchstart', dismissSearchKeyboard, { passive: true });
+      listContainer.addEventListener('touchstart', dismissActiveInputKeyboard, { passive: true });
       window.addEventListener('scroll', () => {
-        if (document.activeElement === searchInput && window.scrollY > 10) dismissSearchKeyboard();
+        if (document.activeElement === searchInput && window.scrollY > 10) dismissActiveInputKeyboard();
       }, { passive: true });
 
       document.getElementById('openAddBtn').addEventListener('click', () => openFormModal());
@@ -668,9 +700,12 @@
       document.getElementById('entryForm').addEventListener('submit', saveEntry);
       document.getElementById('addressInput').addEventListener('input', renderAddressSuggestions);
 
-      document.querySelectorAll('#formModal input, #formModal textarea').forEach(el => {
+      document.querySelectorAll('#formModal input, #formModal textarea, #backupModal input, #backupModal textarea').forEach(el => {
         el.addEventListener('focus', () => {
-          setTimeout(() => { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 260);
+          syncKeyboardOffset();
+          setTimeout(() => {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 220);
         });
       });
 
@@ -686,6 +721,10 @@
         if (closeTarget) { closeModal(closeTarget.dataset.closeModal); return; }
 
         if (e.target.classList.contains('modal-backdrop')) {
+          if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+            dismissActiveInputKeyboard();
+            return;
+          }
           if (e.target.id === 'backupModal' && document.getElementById('codeImportArea').value.trim().length > 0) return;
           closeModal(e.target.id);
           return;
@@ -705,7 +744,7 @@
 
         const copyBtn = e.target.closest('[data-copy-code]');
         if (copyBtn) {
-          dismissSearchKeyboard();
+          dismissActiveInputKeyboard();
           copyText(copyBtn.dataset.copyCode, `Скопировано: ${copyBtn.dataset.copyCode}`);
           return;
         }
@@ -862,6 +901,7 @@
       document.getElementById('formTitle').textContent = prefillAddress ? 'Добавить подъезд / код' : 'Новый адрес';
       if (prefillAddress) document.getElementById('addressInput').value = prefillAddress;
       renderAddressSuggestions();
+      syncKeyboardOffset();
       document.getElementById('formModal').classList.add('open');
       setTimeout(() => {
         document.getElementById(prefillAddress ? 'entranceInput' : 'addressInput').focus();
@@ -878,6 +918,7 @@
       document.getElementById('codeInput').value = item.code || '';
       document.getElementById('noteInput').value = item.note || '';
       renderAddressSuggestions();
+      syncKeyboardOffset();
       document.getElementById('formModal').classList.add('open');
     }
 
@@ -958,10 +999,15 @@
       clearConfirmPending = false;
       document.getElementById('clearAllBtn').textContent = '🗑️ Очистить всю базу на телефоне';
       document.getElementById('backupInfoText').textContent = `В памяти телефона сейчас: ${entries.length} зап.`;
+      syncKeyboardOffset();
       document.getElementById('backupModal').classList.add('open');
     }
 
-    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+    function closeModal(id) {
+      dismissActiveInputKeyboard();
+      document.getElementById(id).classList.remove('open');
+      syncKeyboardOffset();
+    }
 
     function parseCodePayload(rawInput) {
       const trimmed = String(rawInput || '').trim();
