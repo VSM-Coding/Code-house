@@ -885,7 +885,20 @@
       }
 
       const groupsMap = new Map();
-      [...filtered].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).forEach(item => {
+      const sorted = [...filtered].sort((a, b) => {
+        if (queryTokens.length > 0) {
+          const addrA = normalizeText(a.address);
+          const addrB = normalizeText(b.address);
+          const aInAddr = queryTokens.every(t => addrA.includes(t));
+          const bInAddr = queryTokens.every(t => addrB.includes(t));
+          // Сначала те, у кого запрос совпал именно с адресом
+          if (aInAddr && !bInAddr) return -1;
+          if (!aInAddr && bInAddr) return 1;
+        }
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
+
+      sorted.forEach(item => {
         const key = normalizeAddressKey(item.address) || item.address.trim().toLowerCase();
         if (!groupsMap.has(key)) groupsMap.set(key, { displayAddress: item.address.trim(), items: [] });
         groupsMap.get(key).items.push(item);
